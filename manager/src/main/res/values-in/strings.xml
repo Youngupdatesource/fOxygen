@@ -330,4 +330,33 @@
     <string name="otg_activate">Aktifkan</string>
     <string name="rootless_debugging">Rootless debugging</string>
     <string name="rootless_debugging_desc">Jalankan perintah QuickShell di level Shell (uid 2000, seperti adb shell), bukan root. Memakai helper kecil bawaan aplikasi (libaxdrop.so); kalau tidak bisa jalan, perintah tidak dijalankan. Hanya tersedia di mode root.</string>
+
+    <!-- Process Manager -->
+    <string name="process_manager">Manajer Proses</string>
+    <string name="pm_search">Cari proses</string>
+    <string name="pm_sort_cpu">CPU</string>
+    <string name="pm_sort_memory">Memori</string>
+    <string name="pm_sort_pid">PID</string>
+    <string name="pm_sort_name">Nama</string>
+    <string name="pm_filter_all">Semua proses</string>
+    <string name="pm_filter_apps">Aplikasi</string>
+    <string name="pm_filter_system">Sistem</string>
+    <string name="pm_filter_kernel">Kernel</string>
+    <string name="pm_filter_shell">Shell</string>
+    <string name="pm_filter_root">Root (Su)</string>
+    <string name="pm_summary">%1$d proses · RAM %2$s / %3$s</string>
+    <string name="pm_empty">Tidak ada proses ditemukan</string>
+    <string name="pm_unavailable">Server Axeron tidak berjalan, jadi proses tidak bisa ditampilkan.</string>
+    <string name="pm_start_recording">Mulai rekam</string>
+    <string name="pm_stop_recording">Stop</string>
+    <string name="pm_recording_samples">Merekam · %1$d sampel</string>
+    <string name="pm_terminate">Hentikan</string>
+    <string name="pm_force_kill">Paksa mati</string>
+    <string name="pm_kill_title">Hentikan proses ini?</string>
+    <string name="pm_kill_message">%1$s (PID %2$d) akan menerima %3$s.</string>
+    <string name="pm_kill_system_warning">Ini bukan aplikasi. Menghentikan proses sistem bisa me-restart atau membekukan UI perangkat.</string>
+    <string name="pm_signal_sent">Sinyal terkirim</string>
+    <string name="pm_signal_failed">Gagal mengirim sinyal</string>
+    <string name="pm_confirm">Konfirmasi</string>
+    <string name="pm_cancel">Batal</string>
 </resources>

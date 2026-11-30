@@ -267,4 +267,33 @@
     <string name="settings_editor_short_system">系统</string>
     <string name="settings_editor_short_prop">属性</string>
     <string name="settings_editor_short_env">Axeron</string>
+
+    <!-- Process Manager -->
+    <string name="process_manager">进程管理器</string>
+    <string name="pm_search">搜索进程</string>
+    <string name="pm_sort_cpu">CPU</string>
+    <string name="pm_sort_memory">内存</string>
+    <string name="pm_sort_pid">PID</string>
+    <string name="pm_sort_name">名称</string>
+    <string name="pm_filter_all">全部进程</string>
+    <string name="pm_filter_apps">应用</string>
+    <string name="pm_filter_system">系统</string>
+    <string name="pm_filter_kernel">内核</string>
+    <string name="pm_filter_shell">Shell</string>
+    <string name="pm_filter_root">Root (Su)</string>
+    <string name="pm_summary">%1$d 个进程 · 内存 %2$s / %3$s</string>
+    <string name="pm_empty">未找到进程</string>
+    <string name="pm_unavailable">Axeron 服务未运行，无法列出进程。</string>
+    <string name="pm_start_recording">开始记录</string>
+    <string name="pm_stop_recording">停止</string>
+    <string name="pm_recording_samples">记录中 · %1$d 个样本</string>
+    <string name="pm_terminate">终止</string>
+    <string name="pm_force_kill">强制结束</string>
+    <string name="pm_kill_title">停止此进程？</string>
+    <string name="pm_kill_message">%1$s（PID %2$d）将收到 %3$s。</string>
+    <string name="pm_kill_system_warning">这不是应用。停止系统进程可能导致设备界面重启或卡死。</string>
+    <string name="pm_signal_sent">信号已发送</string>
+    <string name="pm_signal_failed">无法发送信号</string>
+    <string name="pm_confirm">确认</string>
+    <string name="pm_cancel">取消</string>
 </resources>

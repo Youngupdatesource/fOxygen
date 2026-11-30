@@ -160,6 +160,7 @@ import com.ramcosta.composedestinations.generated.destinations.ActivateScreenDes
 import com.ramcosta.composedestinations.generated.destinations.ExecutePluginActionScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.FlashScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.HomeScreenDestination
+import com.ramcosta.composedestinations.generated.destinations.ProcessManagerScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.QuickShellScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.SettingsEditorScreenDestination
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
@@ -400,10 +401,12 @@ class AxActivity : ComponentActivity() {
         }
 
         // --- floating nav capsule ---
-        // Kapsul hanya meredup saat QuickShell atau Settings Editor sedang terbuka. Di layar lain
-        // selalu terang penuh (tidak ada redup otomatis saat idle / saat konten di-scroll).
+        // Kapsul hanya meredup saat QuickShell, Settings Editor atau Process Manager sedang terbuka.
+        // Di layar lain selalu terang penuh (tidak ada redup otomatis saat idle / saat konten di-scroll).
         val dimCapsule = currentDestination?.route.let {
-            it == QuickShellScreenDestination.route || it == SettingsEditorScreenDestination.route
+            it == QuickShellScreenDestination.route ||
+                it == SettingsEditorScreenDestination.route ||
+                it == ProcessManagerScreenDestination.route
         }
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

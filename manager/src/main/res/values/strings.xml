@@ -340,4 +340,33 @@
     <string name="type_exit">Type Exit</string>
     <string name="volume_up">Volume UP</string>
     <string name="volume_down">Volume DOWN</string>
+
+    <!-- Process Manager -->
+    <string name="process_manager">Process Manager</string>
+    <string name="pm_search">Search processes</string>
+    <string name="pm_sort_cpu">CPU</string>
+    <string name="pm_sort_memory">Memory</string>
+    <string name="pm_sort_pid">PID</string>
+    <string name="pm_sort_name">Name</string>
+    <string name="pm_filter_all">All processes</string>
+    <string name="pm_filter_apps">Apps</string>
+    <string name="pm_filter_system">System</string>
+    <string name="pm_filter_kernel">Kernel</string>
+    <string name="pm_filter_shell">Shell</string>
+    <string name="pm_filter_root">Root (Su)</string>
+    <string name="pm_summary">%1$d processes · RAM %2$s / %3$s</string>
+    <string name="pm_empty">No processes found</string>
+    <string name="pm_unavailable">Axeron server is not running, so processes cannot be listed.</string>
+    <string name="pm_start_recording">Start recording</string>
+    <string name="pm_stop_recording">Stop</string>
+    <string name="pm_recording_samples">Recording · %1$d samples</string>
+    <string name="pm_terminate">Terminate</string>
+    <string name="pm_force_kill">Force kill</string>
+    <string name="pm_kill_title">Stop this process?</string>
+    <string name="pm_kill_message">%1$s (PID %2$d) will receive %3$s.</string>
+    <string name="pm_kill_system_warning">This is not an app. Stopping a system process can restart or freeze the device UI.</string>
+    <string name="pm_signal_sent">Signal sent</string>
+    <string name="pm_signal_failed">Could not send the signal</string>
+    <string name="pm_confirm">Confirm</string>
+    <string name="pm_cancel">Cancel</string>
 </resources>

@@ -35,6 +35,15 @@ import java.util.concurrent.atomic.AtomicReference
  *    pipe open, which is the case where watching the pipes alone sees nothing.
  *  - Output pipes still open after the shell is gone also mean a job is running.
  *
+ * The launcher is not the command. The server's host already makes every process a session
+ * leader (setsid() before exec), and `setsid` forks when it is run by a session leader and
+ * exits at once: the launcher's exit then says nothing about the command, which is still
+ * running in the forked child. So the command is over when ITS OWN shell is: the EXIT trap
+ * reports that (with the exit status), and a watcher on the shell's pid covers a shell that
+ * was killed and could not run its trap. Judging by the launcher made any command that took
+ * longer than the settle window look like a leftover background job: it was killed (or lost
+ * its Stop button) while it was still the foreground command.
+ *
  * This replaces the API's AxeronCommandSession for QuickShell only: that class's behaviour
  * comes from whichever API version is pinned, this one does not depend on it.
  */
@@ -106,7 +115,19 @@ class QuickShellSession(private val application: Application) {
     @Synchronized
     fun killSession() {
         val run = current
-        if (run != null && run.isRunning) killGroup(run.pid)
+        if (run == null || !run.isRunning) return
+        run.stopRequested = true
+        killGroup(run.pid)
+        // A program that ignores TERM must not outlive the Stop button.
+        Thread({
+            val interrupted = try {
+                Thread.sleep(KILL_ESCALATE_MS)
+                false
+            } catch (_: InterruptedException) {
+                true
+            }
+            if (!interrupted && run.isRunning) killGroupNow(run.pid, "KILL")
+        }, "QuickShellKill9").start()
     }
 
     fun destroy() = killSession()
@@ -147,7 +168,8 @@ class QuickShellSession(private val application: Application) {
      * shell's errors stay the user's. Compat mode takes busybox's setsid instead of the system's.
      */
     private fun sessionCmd(cmd: String, compatMode: Boolean): Array<String> {
-        val traced = "trap 'echo \"$BG_MARK\$!\" 1>&2' EXIT; $cmd"
+        // `$!:$?`: the last background job, then the shell's own exit status.
+        val traced = "trap 'echo \"$BG_MARK\$!:\$?\" 1>&2' EXIT; $cmd"
         val wrapper = "export PARENT_PID=\$\$; " +
                 "echo \$PARENT_PID 1>&2; " +
                 "exec -a \"QuickShell\" /system/bin/sh -c \"\$0\""
@@ -185,12 +207,12 @@ class QuickShellSession(private val application: Application) {
      * `kill` fails with "No such process" when the group is empty, so success means a job
      * had been left behind. Must not run on the main thread.
      */
-    private fun killGroupNow(pgid: Int): Boolean {
+    private fun killGroupNow(pgid: Int, signal: String = "TERM"): Boolean {
         // Never 0, 1 or -1: that would reach this uid's every process.
         if (pgid <= 1) return false
         return try {
             val kill = Axsh.exec(
-                arrayOf("/system/bin/sh", "-c", "kill -s TERM -- -$pgid"),
+                arrayOf("/system/bin/sh", "-c", "kill -s $signal -- -$pgid"),
                 null,
                 null
             )
@@ -250,6 +272,20 @@ class QuickShellSession(private val application: Application) {
 
         /** Counted down by the EXIT trap's line, or stderr's end when there is none. */
         private val bgMarkSeen = CountDownLatch(1)
+
+        /**
+         * The command's own shell is gone: its EXIT trap spoke, stderr closed for good, or the
+         * watcher saw its pid vanish. Unlike the launcher's exit, this is the command's end.
+         */
+        private val shellEnded = CountDownLatch(1)
+
+        /** The shell's exit status from the EXIT trap line; -1 until it arrives. */
+        @Volatile
+        private var markerCode = -1
+
+        /** Stop was pressed: a shell that died without its trap was stopped, not finished. */
+        @Volatile
+        var stopRequested = false
 
         @Volatile
         var pid = -1
@@ -339,8 +375,10 @@ class QuickShellSession(private val application: Application) {
                     val bg = BG_LINE.find(part)
                     if (bg != null) {
                         bg.groupValues[1].toIntOrNull()?.let { backgroundPid = it }
+                        bg.groupValues[2].toIntOrNull()?.let { markerCode = it }
                         part = part.substring(0, bg.range.first) + part.substring(bg.range.last + 1)
                         bgMarkSeen.countDown()
+                        shellEnded.countDown()
                     }
                     if (part.isNotEmpty()) postError(part)
                 }
@@ -348,10 +386,64 @@ class QuickShellSession(private val application: Application) {
                 postError("stderr: ${e.message}")
             } finally {
                 bgMarkSeen.countDown()
+                // Every holder of stderr is gone, the shell included.
+                shellEnded.countDown()
                 // No pid line ever came (the launcher failed): show what it said.
                 synchronized(this) { flushPending() }
                 close(stderr)
             }
+        }
+
+        /**
+         * Blocks until the command's own shell is gone and returns the command's exit code.
+         * [launcherCode] is the launcher's, which stands in only when nothing better arrives.
+         */
+        private fun awaitCommandEnd(launcherCode: Int): Int {
+            fun result() = when {
+                markerCode >= 0 -> markerCode
+                stopRequested -> STOPPED_CODE
+                else -> launcherCode
+            }
+            // Normal ending: the trap speaks right after the shell's last command.
+            if (shellEnded.await(TRAP_GRACE_MS, TimeUnit.MILLISECONDS)) return result()
+
+            // The launcher is gone but its shell has said nothing: setsid forked and the command
+            // is still running. Without the shell's pid there is nothing to ask about.
+            val shell = pid
+            if (shell <= 1) return result()
+
+            val watcher = try {
+                Axsh.exec(
+                    arrayOf(
+                        "/system/bin/sh", "-c",
+                        "exec 2>/dev/null; while kill -0 $shell; do sleep 0.5 || sleep 1; done"
+                    ),
+                    null,
+                    null
+                )
+            } catch (e: Throwable) {
+                // Server unreachable: no way to follow the command any further.
+                Log.w(TAG, "shell watcher failed: ${e.message}")
+                return result()
+            }
+            val watching = Thread({
+                try {
+                    watcher.waitFor()
+                } catch (_: Throwable) {
+                } finally {
+                    shellEnded.countDown()
+                }
+            }, "QuickShellWatch")
+            watching.isDaemon = true
+            watching.start()
+            try {
+                // Released by the trap, by stderr closing, or by the watcher seeing the shell go.
+                shellEnded.await()
+            } finally {
+                runCatching { watcher.outputStream.close() }
+                runCatching { watcher.destroy() }
+            }
+            return result()
         }
 
         /** Joins [thread] until [endNanos] (System.nanoTime); join(0) would wait forever. */
@@ -371,8 +463,9 @@ class QuickShellSession(private val application: Application) {
         private fun awaitShell(out: Thread, err: Thread) {
             var code = -1
             try {
-                // The command's shell: its exit code is the command's.
+                // The launcher's exit; the command's only when setsid did not fork.
                 code = waitForShell()
+                code = awaitCommandEnd(code)
                 bgMarkSeen.await(BG_MARK_WAIT_MS, TimeUnit.MILLISECONDS)
                 // Both readers get the same short deadline. A reader is still alive for a few
                 // microseconds after its pipe closed; judged before that, an ordinary command
@@ -445,7 +538,16 @@ class QuickShellSession(private val application: Application) {
         /** How long to wait for the EXIT trap's line once the shell is gone. */
         const val BG_MARK_WAIT_MS = 500L
 
+        /** After the launcher exits: how long the trap gets before the shell is checked on. */
+        const val TRAP_GRACE_MS = 300L
+
+        /** After TERM: how long before KILL goes to what ignored it. */
+        const val KILL_ESCALATE_MS = 1500L
+
+        /** 128 + SIGTERM: what a shell reports when it was stopped. */
+        const val STOPPED_CODE = 143
+
         val PID_LINE = Regex("(?m)^[ \\t]*(\\d+)[ \\t]*(?:\\r?\\n|\$)")
-        val BG_LINE = Regex("(?m)^" + BG_MARK + "(\\d*)[ \\t]*(?:\\r?\\n|\$)")
+        val BG_LINE = Regex("(?m)^" + BG_MARK + "(\\d*)(?::(\\d*))?[ \\t]*(?:\\r?\\n|\$)")
     }
 }
