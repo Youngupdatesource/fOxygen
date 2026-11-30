@@ -37,6 +37,14 @@ data class RawProc(
     val uid: Int,
     /** SELinux domain, e.g. `surfaceflinger` of `u:r:surfaceflinger:s0`; null when unknown. */
     val domain: String?,
+    /** argv[0] as the native helper read it; null when only the shell scripts ran. */
+    val argv0: String? = null,
+)
+
+/** The process list plus the CLOCK_MONOTONIC instant (in nanoTime terms) it was read at. */
+data class ProcSnapshot(
+    val procs: List<RawProc>,
+    val takenAtNanos: Long,
 )
 
 /** Everything the detail dialog shows about one process. */
@@ -63,13 +71,29 @@ data class ProcDetail(
  * Reads the process list through the Axeron server, as the server's uid sees /proc (root or
  * shell: every process, where the app itself only sees its own).
  *
- * The list costs two forks however many processes there are: one `cat` over every
- * /proc/PID/stat and one `ls -ldnZ` over the /proc/PID directories (their owner is the
- * process's uid, their label its SELinux domain). Only the executable names of processes not
- * seen before are read separately and the caller caches them.
+ * Preferred path: `libaxps.so`, a small native helper run from the app's lib dir. One exec
+ * walks /proc once and returns every row with its uid, SELinux domain and argv[0]; `info <pid>`
+ * does the same for the detail dialog. The memory numbers there come from smaps_rollup, else
+ * from summing smaps, and the caller asks dumpsys when neither could be read.
+ *
+ * Fallback when the helper is missing or cannot run: two forks however many processes there
+ * are (one `cat` over every /proc/PID/stat and one `ls -ldnZ` over the /proc/PID directories),
+ * with the executable names of processes not seen before read separately and cached by the
+ * caller.
  */
 object ProcessReader {
     private const val TAG = "ProcessReader"
+    private const val HELPER_MAGIC = "#AXPS"
+    private const val HELPER_MAX_FAILURES = 2
+
+    private val DUMPSYS_TOTAL_PSS = Regex("TOTAL PSS:\\s*(\\d+)")
+    private val DUMPSYS_TOTAL_ROW = Regex("^\\s*TOTAL\\s+(\\d+)", RegexOption.MULTILINE)
+
+    @Volatile
+    private var helperPath: String? = null
+
+    @Volatile
+    private var helperFailures = 0
 
     private val SNAPSHOT_SCRIPT = """
 exec 2>/dev/null
@@ -112,11 +136,35 @@ echo '#SMAPS'; grep -E '^(Pss|Rss|Swap):' /proc/${'$'}p/smaps_rollup
 echo '#STATM'; cat /proc/${'$'}p/statm
 """
 
+    /** Points the reader at `libaxps.so`; null leaves everything to the shell scripts. */
+    fun useHelper(path: String?) {
+        helperPath = path
+        helperFailures = 0
+    }
+
+    /** Runs the helper with [args]; null when it is unset, gave up, or printed something else. */
+    private fun runHelper(vararg args: String): String? {
+        val exe = helperPath ?: return null
+        if (helperFailures >= HELPER_MAX_FAILURES) return null
+        if (!Axeron.pingBinder()) return null
+        val out = exec(arrayOf(exe, *args))
+        if (out != null && out.startsWith(HELPER_MAGIC)) {
+            helperFailures = 0
+            return out
+        }
+        helperFailures++
+        return null
+    }
+
     /** Runs [script] on the server; null when the server cannot be asked. */
-    private fun run(script: String, vararg args: String): String? {
+    private fun run(script: String, vararg args: String): String? =
+        exec(arrayOf("/system/bin/sh", "-c", script, "sh", *args))
+
+    /** Runs [argv] on the server and returns what it printed; null when it cannot be asked. */
+    private fun exec(argv: Array<String>): String? {
         if (!Axeron.pingBinder()) return null
         return try {
-            val process = Axsh.exec(arrayOf("/system/bin/sh", "-c", script, "sh", *args), null, null)
+            val process = Axsh.exec(argv, null, null)
             runCatching { process.outputStream.close() }
             // Drained apart so a chatty stderr can never stall the shell.
             thread(isDaemon = true, name = "ProcReadErr") {
@@ -127,13 +175,54 @@ echo '#STATM'; cat /proc/${'$'}p/statm
             runCatching { process.inputStream.close() }
             out
         } catch (e: Throwable) {
-            Log.w(TAG, "script failed: ${e.message}")
+            Log.w(TAG, "exec failed: ${e.message}")
             null
         }
     }
 
     /** Every live process, or null when the server could not be asked. */
-    fun snapshot(): List<RawProc>? {
+    fun snapshot(): ProcSnapshot? {
+        val text = runHelper("list")
+        if (text != null) {
+            val parsed = parseHelperSnapshot(text)
+            if (parsed != null) return parsed
+        }
+        return scriptSnapshot()
+    }
+
+    private fun parseHelperSnapshot(text: String): ProcSnapshot? {
+        val header = text.substringBefore('\n').trim().split(' ')
+        if (header.size < 3 || header[0] != HELPER_MAGIC) return null
+        val takenAt = header[2].toLongOrNull() ?: return null
+
+        val rows = ArrayList<RawProc>(1024)
+        for (line in text.lineSequence().drop(1)) {
+            parseHelperRow(line)?.let { rows.add(it) }
+        }
+        return if (rows.isEmpty()) null else ProcSnapshot(rows, takenAt)
+    }
+
+    private fun parseHelperRow(line: String): RawProc? {
+        if (line.isEmpty()) return null
+        val f = line.split('\t')
+        if (f.size < 11) return null
+        val pid = f[0].toIntOrNull() ?: return null
+        return RawProc(
+            pid = pid,
+            ppid = f[1].toIntOrNull() ?: 0,
+            comm = f[9],
+            state = f[2].firstOrNull() ?: '?',
+            ticks = f[3].toLongOrNull() ?: 0L,
+            startTicks = f[4].toLongOrNull() ?: 0L,
+            threads = f[5].toIntOrNull() ?: 1,
+            rssPages = f[6].toLongOrNull() ?: 0L,
+            uid = f[7].toIntOrNull() ?: -1,
+            domain = f[8].takeIf { it.isNotEmpty() && it != "-" },
+            argv0 = f[10],
+        )
+    }
+
+    private fun scriptSnapshot(): ProcSnapshot? {
         val text = run(SNAPSHOT_SCRIPT) ?: return null
 
         val rows = ArrayList<RawProc>()
@@ -149,10 +238,11 @@ echo '#STATM'; cat /proc/${'$'}p/statm
             }
         }
 
-        return rows.map { raw ->
+        val procs = rows.map { raw ->
             val owner = owners[raw.pid]
             raw.copy(uid = owner?.first ?: -1, domain = owner?.second)
         }
+        return ProcSnapshot(procs, System.nanoTime())
     }
 
     private fun parseStat(line: String): RawProc? {
@@ -205,7 +295,7 @@ echo '#STATM'; cat /proc/${'$'}p/statm
     }
 
     fun detail(pid: Int, pageSize: Long): ProcDetail? {
-        val text = run(DETAIL_SCRIPT, pid.toString()) ?: return null
+        val text = runHelper("info", pid.toString()) ?: run(DETAIL_SCRIPT, pid.toString()) ?: return null
         val sections = HashMap<String, StringBuilder>()
         var current: StringBuilder? = null
         for (line in text.lineSequence()) {
@@ -250,6 +340,18 @@ echo '#STATM'; cat /proc/${'$'}p/statm
             oomScoreAdj = sec("OOMSCORE"),
             threads = status["Threads"]?.toIntOrNull() ?: 1,
         )
+    }
+
+    /**
+     * PSS in kB of [pid] as `dumpsys meminfo` reports it, for when /proc would not give it (the
+     * server runs as shell and the process belongs to another uid, or the kernel has no
+     * smaps_rollup). The system server reads the memory maps, so this works wherever dumpsys
+     * does, at the price of a few hundred milliseconds. Null when it could not be read.
+     */
+    fun pssFromDumpsys(pid: Int): Long? {
+        val text = run("dumpsys meminfo \"\$1\"", pid.toString()) ?: return null
+        val total = DUMPSYS_TOTAL_PSS.find(text) ?: DUMPSYS_TOTAL_ROW.find(text) ?: return null
+        return total.groupValues[1].toLongOrNull()
     }
 
     /** Sends [signal] (TERM / KILL) to [pid] through the server. */

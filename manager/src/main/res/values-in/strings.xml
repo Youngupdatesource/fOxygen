@@ -359,4 +359,7 @@
     <string name="pm_signal_failed">Gagal mengirim sinyal</string>
     <string name="pm_confirm">Konfirmasi</string>
     <string name="pm_cancel">Batal</string>
+    <string name="pm_col_process">Proses</string>
+    <string name="pm_record">Rekam</string>
+    <string name="pm_more_details">Detail lainnya</string>
 </resources>

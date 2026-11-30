@@ -296,4 +296,7 @@
     <string name="pm_signal_failed">无法发送信号</string>
     <string name="pm_confirm">确认</string>
     <string name="pm_cancel">取消</string>
+    <string name="pm_col_process">进程</string>
+    <string name="pm_record">记录</string>
+    <string name="pm_more_details">更多详情</string>
 </resources>

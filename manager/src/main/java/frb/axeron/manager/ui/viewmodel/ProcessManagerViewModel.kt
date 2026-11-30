@@ -2,6 +2,7 @@ package frb.axeron.manager.ui.viewmodel
 
 import android.app.Application
 import android.content.pm.PackageInfo
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -55,6 +56,11 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
     private val clockTick = runCatching { Os.sysconf(OsConstants._SC_CLK_TCK) }
         .getOrDefault(100L).coerceAtLeast(1L)
 
+    init {
+        val helper = File(application.applicationInfo.nativeLibraryDir, "libaxps.so")
+        ProcessReader.useHelper(if (helper.exists()) helper.path else null)
+    }
+
     var processes by mutableStateOf<List<ProcInfo>>(emptyList())
         private set
 
@@ -66,6 +72,10 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
         private set
 
     var detail by mutableStateOf<ProcDetail?>(null)
+        private set
+
+    /** PSS in kB from dumpsys, asked only when /proc could not give it; null while unknown. */
+    var pssFallbackKb by mutableStateOf<Long?>(null)
         private set
 
     /** Counts finished samples; the recording in the detail dialog takes one value per count. */
@@ -86,6 +96,9 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
         private set
 
     private var pollJob: Job? = null
+    private var pssFallbackJob: Job? = null
+    private var pssFallbackPid = -1
+    private var pssFallbackAt = 0L
 
     // (pid, start time) -> argv[0]; a pid that is reused has another start time.
     private val argvCache = HashMap<Long, String>()
@@ -124,12 +137,14 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
     fun select(pid: Int) {
         selectedPid = pid
         detail = null
+        resetPssFallback()
         if (pid > 0) viewModelScope.launch(Dispatchers.IO) { refreshDetail() }
     }
 
     fun deselect() {
         selectedPid = -1
         detail = null
+        resetPssFallback()
     }
 
     suspend fun kill(pid: Int, force: Boolean): Boolean = withContext(Dispatchers.IO) {
@@ -144,24 +159,49 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
         if (pid <= 0) return
         val d = ProcessReader.detail(pid, pageSize)
         // The dialog may have been closed or moved on to another process meanwhile.
-        if (selectedPid == pid) detail = d
+        if (selectedPid != pid) return
+        detail = d
+        if (d != null && d.pssKb == null) requestPssFallback(pid)
+    }
+
+    @Synchronized
+    private fun requestPssFallback(pid: Int) {
+        if (pssFallbackJob?.isActive == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (pssFallbackPid == pid && now - pssFallbackAt < PSS_FALLBACK_MS) return
+        pssFallbackPid = pid
+        pssFallbackAt = now
+        pssFallbackJob = viewModelScope.launch(Dispatchers.IO) {
+            val kb = ProcessReader.pssFromDumpsys(pid)
+            if (selectedPid == pid) pssFallbackKb = kb
+        }
+    }
+
+    @Synchronized
+    private fun resetPssFallback() {
+        pssFallbackJob?.cancel()
+        pssFallbackJob = null
+        pssFallbackPid = -1
+        pssFallbackAt = 0L
+        pssFallbackKb = null
     }
 
     private suspend fun refreshOnce() = sampling.withLock { sample() }
 
     private suspend fun sample() {
-        val raws = ProcessReader.snapshot()
-        if (raws == null) {
+        val snapshot = ProcessReader.snapshot()
+        if (snapshot == null) {
             withContext(Dispatchers.Main) { available = false; loaded = true }
             return
         }
-        val now = System.nanoTime()
+        val raws = snapshot.procs
+        val now = snapshot.takenAtNanos
         val seconds = if (lastNanos == 0L) 0.0 else (now - lastNanos) / 1e9
         val firstSample = lastNanos == 0L
 
         // Names of the processes not seen before.
         val missing = raws.filter {
-            it.ppid != 2 && it.pid != 2 && !argvCache.containsKey(key(it))
+            it.argv0 == null && it.ppid != 2 && it.pid != 2 && !argvCache.containsKey(key(it))
         }.map { it.pid }
         if (missing.isNotEmpty()) {
             val names = ProcessReader.argv0(missing)
@@ -183,7 +223,7 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
                 (delta / (seconds * clockTick) * 100.0).toFloat().coerceAtLeast(0f)
             }
 
-            val argv0 = argvCache[key(raw)].orEmpty()
+            val argv0 = raw.argv0 ?: argvCache[key(raw)].orEmpty()
             val app = appFor(argv0)
             val name = when {
                 app != null -> app.second
@@ -306,6 +346,7 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
         const val TAG = "ProcessManagerVM"
         const val POLL_MS = 2000L
         const val FIRST_GAP_MS = 700L
+        const val PSS_FALLBACK_MS = 8000L
         val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     }
 }

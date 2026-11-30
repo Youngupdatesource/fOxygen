@@ -369,4 +369,7 @@
     <string name="pm_signal_failed">Could not send the signal</string>
     <string name="pm_confirm">Confirm</string>
     <string name="pm_cancel">Cancel</string>
+    <string name="pm_col_process">Process</string>
+    <string name="pm_record">Record</string>
+    <string name="pm_more_details">More details</string>
 </resources>

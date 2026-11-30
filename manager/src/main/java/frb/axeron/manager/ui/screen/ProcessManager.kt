@@ -1,30 +1,45 @@
 package frb.axeron.manager.ui.screen
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,10 +69,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +94,10 @@ import com.ramcosta.composedestinations.navigation.DestinationsNavigator
 import frb.axeron.manager.R
 import frb.axeron.manager.ui.component.AppIcon
 import frb.axeron.manager.ui.component.SearchAppBar
+import frb.axeron.manager.ui.theme.capsuleContainerColor
 import frb.axeron.manager.ui.theme.cardContainerColor
+import frb.axeron.manager.ui.theme.statTileContainerColor
+import frb.axeron.manager.ui.theme.statTileContentColor
 import frb.axeron.manager.ui.util.LocalCapsuleInset
 import frb.axeron.manager.ui.util.ProcDetail
 import frb.axeron.manager.ui.util.ProcKind
@@ -88,9 +108,20 @@ import frb.axeron.manager.ui.viewmodel.ProcessManagerViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val IconSize = 44.dp
-private val ResWidth = 72.dp
+private val IconSize = 40.dp
+private val IconGap = 12.dp
+private val ListPadding = 16.dp
+private val ResWidth = 68.dp
 private val CpuWidth = 68.dp
+private val PillHeight = 40.dp
+private val PillGap = 12.dp
+private val CapsulePadding = 6.dp
+private val CapsuleShadow = 10.dp
+private val ControlsHeight = PillHeight + CapsulePadding * 2
+private val InfoLabelWidth = 100.dp
+private val DialogMaxWidth = 400.dp
+private val ButtonPadding = PaddingValues(horizontal = 8.dp)
+private const val CapsuleDimAlpha = 0.85f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Destination<RootGraph>
@@ -125,6 +156,9 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
     LaunchedEffect(selected, vm.selectedPid) {
         if (vm.selectedPid > 0 && selected == null && vm.loaded) vm.deselect()
     }
+
+    val capsuleInset = LocalCapsuleInset.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     Scaffold(
         topBar = {
@@ -164,7 +198,7 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = ListPadding, vertical = 4.dp)
                 )
             }
 
@@ -178,20 +212,34 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
                 when {
                     !vm.available -> CenterHint(stringResource(R.string.pm_unavailable))
                     vm.loaded && shown.isEmpty() -> CenterHint(stringResource(R.string.pm_empty))
-                    else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            bottom = capsuleInset + PillGap + ControlsHeight + PillGap
+                        )
+                    ) {
                         items(shown, key = { it.pid }) { proc ->
                             ProcessRow(proc, onClick = { vm.select(proc.pid) })
                         }
                     }
                 }
-            }
 
-            BottomBar(
-                sort = vm.sort,
-                onSort = { vm.sort = it },
-                filter = vm.filter,
-                onFilter = { vm.filter = it },
-            )
+                AnimatedVisibility(
+                    visible = vm.available && !imeVisible,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = capsuleInset + PillGap)
+                ) {
+                    ProcControlCapsule(
+                        sort = vm.sort,
+                        onSort = { vm.sort = it },
+                        filter = vm.filter,
+                        onFilter = { vm.filter = it },
+                    )
+                }
+            }
         }
     }
 
@@ -199,6 +247,7 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
         ProcessDialog(
             proc = selected,
             detail = vm.detail?.takeIf { it.pid == selected.pid },
+            pssFallbackKb = vm.pssFallbackKb,
             sampleCount = vm.sampleCount,
             onDismiss = { vm.deselect() },
             onKill = { force ->
@@ -235,9 +284,21 @@ private fun ColumnHeader() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp + IconSize + 12.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
+            .padding(
+                start = ListPadding + IconSize + IconGap,
+                end = ListPadding,
+                top = 4.dp,
+                bottom = 6.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("PID", style = style, color = color, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(
+            text = stringResource(R.string.pm_col_process),
+            style = style,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
         Text("RES", style = style, color = color, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(ResWidth))
         Text("CPU%", style = style, color = color, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(CpuWidth))
     }
@@ -249,50 +310,53 @@ private fun ProcessRow(proc: ProcInfo, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = ListPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ProcessIcon(proc, IconSize)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(IconGap))
         Column(Modifier.weight(1f)) {
             Text(
                 text = proc.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (proc.kind == ProcKind.APP) {
-                Text(
-                    text = "User ${proc.userId} · ${proc.processName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = proc.pid.toString(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = formatBytes(proc.rssBytes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(ResWidth)
-                )
-                Text(
-                    text = formatCpu(proc.cpu),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (proc.cpu >= 30f) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(CpuWidth)
-                )
-            }
+            Text(
+                text = rowSubtitle(proc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Text(
+            text = formatBytes(proc.rssBytes),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(ResWidth)
+        )
+        Text(
+            text = formatCpu(proc.cpu),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (proc.cpu >= 30f) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(CpuWidth)
+        )
+    }
+}
+
+private fun rowSubtitle(proc: ProcInfo): String = buildString {
+    append("PID ").append(proc.pid)
+    if (proc.kind == ProcKind.APP) {
+        if (proc.userId != 0) append(" · User ").append(proc.userId)
+        append(" · ").append(proc.processName)
+    } else {
+        append(" · ").append(proc.owner)
     }
 }
 
@@ -355,54 +419,103 @@ private fun ProcessIcon(proc: ProcInfo, size: Dp) {
     }
 }
 
+/**
+ * Sort and filter as one floating capsule, built like the nav capsule under it (same body
+ * colour, shadow and fade) with a selected-style pill per choice. It floats over the list, so
+ * nothing sits behind it.
+ */
 @Composable
-private fun BottomBar(
+private fun ProcControlCapsule(
     sort: ProcSort,
     onSort: (ProcSort) -> Unit,
     filter: ProcFilter,
     onFilter: (ProcFilter) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(color = cardContainerColor(), modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = capsuleContainerColor().copy(alpha = CapsuleDimAlpha),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shadowElevation = CapsuleShadow
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-                // The floating nav capsule sits over the bottom of the screen.
-                .padding(bottom = LocalCapsuleInset.current),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.padding(CapsulePadding),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            var sortOpen by remember { mutableStateOf(false) }
-            var filterOpen by remember { mutableStateOf(false) }
+            ProcPillMenu(
+                icon = Icons.Filled.FilterList,
+                options = ProcSort.entries.map { sortLabel(it) },
+                selectedIndex = ProcSort.entries.indexOf(sort),
+                onSelect = { onSort(ProcSort.entries[it]) }
+            )
+            ProcPillMenu(
+                icon = Icons.Outlined.FilterAlt,
+                options = ProcFilter.entries.map { filterLabel(it) },
+                selectedIndex = ProcFilter.entries.indexOf(filter),
+                onSelect = { onFilter(ProcFilter.entries[it]) }
+            )
+        }
+    }
+}
 
-            Box {
-                TextButton(onClick = { sortOpen = true }) {
-                    Text(sortLabel(sort))
-                    Icon(Icons.Filled.ArrowDropUp, null)
-                }
-                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                    ProcSort.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(sortLabel(option)) },
-                            onClick = { onSort(option); sortOpen = false }
-                        )
-                    }
-                }
-            }
+@Composable
+private fun ProcPillMenu(
+    icon: ImageVector,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val onPill = MaterialTheme.colorScheme.onSecondaryContainer
+    val primary = MaterialTheme.colorScheme.primary
 
-            Box {
-                TextButton(onClick = { filterOpen = true }) {
-                    Text(filterLabel(filter))
-                    Icon(Icons.Filled.ArrowDropUp, null)
-                }
-                DropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
-                    ProcFilter.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(filterLabel(option)) },
-                            onClick = { onFilter(option); filterOpen = false }
+    Box {
+        Row(
+            modifier = Modifier
+                .height(PillHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .clickable { open = true }
+                .padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, null, tint = onPill, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = options.getOrNull(selectedIndex).orEmpty(),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = onPill,
+                maxLines = 1
+            )
+            Icon(Icons.Filled.ExpandMore, null, tint = onPill, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = cardContainerColor(),
+            tonalElevation = 0.dp
+        ) {
+            options.forEachIndexed { index, label ->
+                val isSelected = index == selectedIndex
+                DropdownMenuItem(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .clip(RoundedCornerShape(16.dp)),
+                    text = {
+                        Text(
+                            text = label,
+                            color = if (isSelected) primary else Color.Unspecified
                         )
-                    }
-                }
+                    },
+                    trailingIcon = {
+                        if (isSelected) Icon(Icons.Filled.Check, null, tint = primary)
+                    },
+                    onClick = { onSelect(index); open = false }
+                )
             }
         }
     }
@@ -438,6 +551,7 @@ private fun filterLabel(filter: ProcFilter): String = stringResource(
 private fun ProcessDialog(
     proc: ProcInfo,
     detail: ProcDetail?,
+    pssFallbackKb: Long?,
     sampleCount: Int,
     onDismiss: () -> Unit,
     onKill: (force: Boolean) -> Unit,
@@ -454,8 +568,16 @@ private fun ProcessDialog(
     }
     val cpuShown = if (samples > 0) (cpuSum / samples).toFloat() else proc.cpu
 
+    var expanded by remember(proc.pid) { mutableStateOf(false) }
     var confirmForce by remember { mutableStateOf<Boolean?>(null) }
     val canKill = proc.pid > 1 && proc.kind != ProcKind.KERNEL
+
+    val pssKb = detail?.pssKb ?: pssFallbackKb
+    val pssText = when {
+        pssKb != null -> kbText(pssKb)
+        detail == null -> "…"
+        else -> "—"
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -465,57 +587,81 @@ private fun ProcessDialog(
             shape = RoundedCornerShape(28.dp),
             color = cardContainerColor(),
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .widthIn(max = DialogMaxWidth)
+                .fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
+            Column(modifier = Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ProcessIcon(proc, IconSize)
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = proc.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(Modifier.width(IconGap))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = proc.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "PID ${proc.pid} · PPID ${proc.ppid}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
 
-                // Long-press selects and copies, as in a terminal.
-                SelectionContainer {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatRow("Pid" to proc.pid.toString(), "PPid" to proc.ppid.toString(), "PSS" to kbText(detail?.pssKb))
-                        StatRow("CPU(AVG)" to formatCpu(cpuShown), "Threads" to (detail?.threads ?: proc.threads).toString())
-                        StatRow(
-                            "RES" to formatBytes(detail?.rssKb?.times(1024) ?: proc.rssBytes),
-                            "SHR" to kbText(detail?.shrKb),
-                            "SWAP" to kbText(detail?.swapKb)
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Field("App", proc.name)
-                        Field("Command", detail?.exe?.ifBlank { null } ?: proc.processName)
-                        Field("Cmdline", detail?.cmdline?.ifBlank { null } ?: proc.processName)
-                        Field("User", "${proc.owner} (${proc.uid})")
-                        Field("State", stateText(detail?.state?.firstOrNull() ?: proc.state))
-                        if (detail != null) {
-                            Field("Groups", detail.groups)
-                            Field("cpuset", detail.cpuset)
-                            Field("cgroup", detail.cgroup)
-                            Field("cpus", detail.cpus)
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Field("oom_adj", detail.oomAdj, Modifier.weight(1f))
-                                Field("oom_score_adj", detail.oomScoreAdj, Modifier.weight(1.4f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProcMetricTile(
+                        label = if (samples > 0) "CPU AVG" else "CPU",
+                        value = formatCpu(cpuShown),
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProcMetricTile("PSS", pssText, Modifier.weight(1f))
+                    ProcMetricTile(
+                        label = "RES",
+                        value = formatBytes(detail?.rssKb?.times(1024) ?: proc.rssBytes),
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProcMetricTile(
+                        label = "Threads",
+                        value = (detail?.threads ?: proc.threads).toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    SelectionContainer {
+                        Column {
+                            ProcInfoRow("User", "${proc.owner} (${proc.uid})")
+                            ProcInfoRow("State", stateText(detail?.state?.firstOrNull() ?: proc.state))
+                            ProcInfoRow("Command", detail?.exe?.ifBlank { null } ?: proc.processName)
+                            if (expanded) {
+                                ProcInfoRow("SHR", kbText(detail?.shrKb))
+                                ProcInfoRow("SWAP", kbText(detail?.swapKb))
+                                ProcInfoRow("Cmdline", detail?.cmdline?.ifBlank { null } ?: proc.processName)
+                                if (detail != null) {
+                                    ProcInfoRow("oom_adj", detail.oomAdj)
+                                    ProcInfoRow("oom_score_adj", detail.oomScoreAdj)
+                                    ProcInfoRow("Groups", detail.groups)
+                                    ProcInfoRow("cpuset", detail.cpuset)
+                                    ProcInfoRow("cgroup", detail.cgroup)
+                                    ProcInfoRow("cpus", detail.cpus)
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                ProcMoreToggle(expanded = expanded, onToggle = { expanded = !expanded })
+
                 if (recording) {
                     Text(
                         text = stringResource(R.string.pm_recording_samples, samples),
@@ -524,28 +670,58 @@ private fun ProcessDialog(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilledTonalButton(
-                        onClick = { samples = 0; cpuSum = 0.0; recording = true },
-                        enabled = !recording
-                    ) { Text(stringResource(R.string.pm_start_recording)) }
-                    FilledTonalButton(
-                        onClick = { recording = false },
-                        enabled = recording
-                    ) { Text(stringResource(R.string.pm_stop_recording)) }
-                }
-                if (canKill) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { confirmForce = false }) {
-                            Text(stringResource(R.string.pm_terminate))
+                        onClick = {
+                            if (recording) {
+                                recording = false
+                            } else {
+                                samples = 0
+                                cpuSum = 0.0
+                                recording = true
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = ButtonPadding
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (recording) R.string.pm_stop_recording else R.string.pm_record
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (canKill) {
+                        OutlinedButton(
+                            onClick = { confirmForce = false },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = ButtonPadding
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pm_terminate),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = { confirmForce = true },
+                            modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            contentPadding = ButtonPadding
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pm_force_kill),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        ) { Text(stringResource(R.string.pm_force_kill)) }
+                        }
                     }
                 }
             }
@@ -585,45 +761,77 @@ private fun ProcessDialog(
 }
 
 @Composable
-private fun StatRow(vararg pairs: Pair<String, String>) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+private fun ProcMetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+    val content = statTileContentColor()
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(statTileContainerColor())
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        pairs.forEach { (label, value) ->
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = content.copy(alpha = 0.75f),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-private fun Field(label: String, value: String, modifier: Modifier = Modifier) {
+private fun ProcInfoRow(label: String, value: String) {
     if (value.isBlank()) return
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(if (label.length > 8) 88.dp else 76.dp)
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(InfoLabelWidth)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontFamily = FontFamily.Serif,
             modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ProcMoreToggle(expanded: Boolean, onToggle: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(R.string.pm_more_details),
+            style = MaterialTheme.typography.labelLarge,
+            color = primary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = null,
+            tint = primary
         )
     }
 }
