@@ -224,10 +224,8 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
                     }
                 }
 
-                AnimatedVisibility(
+                FloatingVisibility(
                     visible = vm.available && !imeVisible,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = capsuleInset + PillGap)
@@ -261,6 +259,26 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
                 }
             }
         )
+    }
+}
+
+/**
+ * AnimatedVisibility dipanggil lewat helper top-level agar tidak ikut me-resolve
+ * ColumnScope.AnimatedVisibility dari Column di luar Box (DslMarker -> compile error).
+ */
+@Composable
+private fun FloatingVisibility(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
+    ) {
+        content()
     }
 }
 
