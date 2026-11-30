@@ -343,7 +343,7 @@
 
     <!-- Process Manager -->
     <string name="process_manager">Process Manager</string>
-    <string name="pm_search">Search processes</string>
+    <string name="pm_search">Name, cmdline or level (shell, root)</string>
     <string name="pm_sort_cpu">CPU</string>
     <string name="pm_sort_memory">Memory</string>
     <string name="pm_sort_pid">PID</string>

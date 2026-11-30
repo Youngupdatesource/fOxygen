@@ -270,7 +270,7 @@
 
     <!-- Process Manager -->
     <string name="process_manager">进程管理器</string>
-    <string name="pm_search">搜索进程</string>
+    <string name="pm_search">名称、命令行或权限级别（shell、root）</string>
     <string name="pm_sort_cpu">CPU</string>
     <string name="pm_sort_memory">内存</string>
     <string name="pm_sort_pid">PID</string>

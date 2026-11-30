@@ -75,6 +75,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,7 +221,7 @@ fun ProcessManagerScreen(navigator: DestinationsNavigator) {
                         )
                     ) {
                         items(shown, key = { it.pid }) { proc ->
-                            ProcessRow(proc, onClick = { vm.select(proc.pid) })
+                            ProcessRow(proc, query = vm.query, onClick = { vm.select(proc.pid) })
                         }
                     }
                 }
@@ -323,7 +325,8 @@ private fun ColumnHeader() {
 }
 
 @Composable
-private fun ProcessRow(proc: ProcInfo, onClick: () -> Unit) {
+private fun ProcessRow(proc: ProcInfo, query: String, onClick: () -> Unit) {
+    val highlight = MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -335,19 +338,29 @@ private fun ProcessRow(proc: ProcInfo, onClick: () -> Unit) {
         Spacer(Modifier.width(IconGap))
         Column(Modifier.weight(1f)) {
             Text(
-                text = proc.name,
+                text = highlighted(proc.name, query, highlight),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = rowSubtitle(proc),
+                text = highlighted(rowSubtitle(proc), query, highlight),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // The command line, on rows the search matched through it.
+            if (proc.cmdline != null) {
+                Text(
+                    text = highlighted(proc.cmdline, query, highlight),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Text(
             text = formatBytes(proc.rssBytes),
@@ -365,6 +378,20 @@ private fun ProcessRow(proc: ProcInfo, onClick: () -> Unit) {
             maxLines = 1,
             modifier = Modifier.width(CpuWidth)
         )
+    }
+}
+
+/** [text] with every occurrence of [query] (ignoring case) in the [color] of the search. */
+private fun highlighted(text: String, query: String, color: Color) = buildAnnotatedString {
+    append(text)
+    val q = query.trim()
+    if (q.isEmpty()) return@buildAnnotatedString
+    var from = 0
+    while (true) {
+        val at = text.indexOf(q, from, ignoreCase = true)
+        if (at < 0) break
+        addStyle(SpanStyle(color = color), at, at + q.length)
+        from = at + q.length
     }
 }
 

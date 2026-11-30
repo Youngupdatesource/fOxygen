@@ -7,6 +7,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -24,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** A process as the list shows it. */
 data class ProcInfo(
@@ -43,6 +45,9 @@ data class ProcInfo(
     val threads: Int,
     val packageInfo: PackageInfo?,
     val userId: Int,
+    val startTicks: Long = 0L,
+    /** Full command line; only set on a search result that matched through it. */
+    val cmdline: String? = null,
 )
 
 enum class ProcSort { CPU, MEMORY, PID, NAME }
@@ -89,7 +94,15 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
 
     var sort by mutableStateOf(ProcSort.CPU)
     var filter by mutableStateOf(ProcFilter.ALL)
-    var query by mutableStateOf("")
+    private var queryState by mutableStateOf("")
+
+    /** Search text: a level (Shell, Root...) or any text of a name or command line. */
+    var query: String
+        get() = queryState
+        set(value) {
+            queryState = value
+            if (value.isNotBlank()) ensureCmdlines()
+        }
 
     /** The process whose detail dialog is open (-1 = none). */
     var selectedPid by mutableStateOf(-1)
@@ -103,6 +116,14 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
     // (pid, start time) -> argv[0]; a pid that is reused has another start time.
     private val argvCache = HashMap<Long, String>()
     private val appCache = HashMap<String, Pair<PackageInfo, String>?>()
+
+    // (pid, start time) -> full command line, read once a search is open.
+    private val cmdlineCache = ConcurrentHashMap<Long, String>()
+    private var cmdlineJob: Job? = null
+
+    /** Bumped when [cmdlineCache] gained entries, so the search result is recomputed. */
+    var cmdlineVersion by mutableIntStateOf(0)
+        private set
 
     private var lastTicks = HashMap<Int, Long>()
     private var lastStart = HashMap<Int, Long>()
@@ -246,6 +267,7 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
                     threads = raw.threads,
                     packageInfo = app?.first,
                     userId = if (raw.uid >= 0) raw.uid / 100000 else 0,
+                    startTicks = raw.startTicks,
                 )
             )
         }
@@ -257,6 +279,10 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
             val live = raws.map { key(it) }.toHashSet()
             argvCache.keys.retainAll(live)
         }
+        if (cmdlineCache.size > raws.size * 2) {
+            val live = raws.map { key(it) }.toHashSet()
+            cmdlineCache.keys.retainAll(live)
+        }
 
         val (used, total) = readMemory()
         withContext(Dispatchers.Main) {
@@ -267,10 +293,34 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
             memoryTotal = total
             sampleCount++
         }
+        // New processes need their command line too while a search is open.
+        if (query.isNotBlank()) ensureCmdlines()
         if (selectedPid > 0) refreshDetail()
     }
 
-    private fun key(raw: RawProc): Long = (raw.pid.toLong() shl 32) xor raw.startTicks
+    /**
+     * Reads the full command line of every process not read yet, a chunk at a time; the search
+     * shows what it finds as it goes. Cached by (pid, start time), so each process is read once.
+     */
+    @Synchronized
+    private fun ensureCmdlines() {
+        if (cmdlineJob?.isActive == true) return
+        val todo = processes.filter {
+            it.kind != ProcKind.KERNEL && !cmdlineCache.containsKey(key(it.pid, it.startTicks))
+        }
+        if (todo.isEmpty()) return
+        cmdlineJob = viewModelScope.launch(Dispatchers.IO) {
+            for (chunk in todo.chunked(100)) {
+                val got = ProcessReader.cmdlines(chunk.map { it.pid })
+                for (p in chunk) cmdlineCache[key(p.pid, p.startTicks)] = got[p.pid].orEmpty()
+                withContext(Dispatchers.Main) { cmdlineVersion++ }
+            }
+        }
+    }
+
+    private fun key(raw: RawProc): Long = key(raw.pid, raw.startTicks)
+
+    private fun key(pid: Int, startTicks: Long): Long = (pid.toLong() shl 32) xor startTicks
 
     /** The installed app that [argv0] (`pkg` or `pkg:service`) belongs to, with its label. */
     private fun appFor(argv0: String): Pair<PackageInfo, String>? {
@@ -312,10 +362,17 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
 
     // ---------------------------------------------------------------------------------------
 
-    /** [processes] filtered, searched and sorted as chosen. */
+    /**
+     * [processes] filtered, searched and sorted as chosen. The search text matches a name, a
+     * command line or a pid; and when it is a level (`Shell`, `Root`, `App`, `System`, `Kernel`)
+     * every process of that level too.
+     */
     fun visible(): List<ProcInfo> {
-        val q = query.trim().lowercase()
-        val filtered = processes.filter { p ->
+        cmdlineVersion // read: the result changes when more command lines were loaded
+        val q = query.trim()
+        val level = LEVEL_WORDS[q.lowercase()]
+        val filtered = ArrayList<ProcInfo>()
+        for (p in processes) {
             val kindOk = when (filter) {
                 ProcFilter.ALL -> true
                 ProcFilter.APPS -> p.kind == ProcKind.APP
@@ -324,10 +381,21 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
                 ProcFilter.SHELL -> p.kind == ProcKind.SHELL
                 ProcFilter.ROOT -> p.kind == ProcKind.SU
             }
-            kindOk && (q.isEmpty() ||
-                    p.name.lowercase().contains(q) ||
-                    p.processName.lowercase().contains(q) ||
-                    p.pid.toString() == q)
+            if (!kindOk) continue
+            if (q.isEmpty()) {
+                filtered.add(p)
+                continue
+            }
+            val cmd = cmdlineCache[key(p.pid, p.startTicks)]
+            val inCmd = !cmd.isNullOrEmpty() && cmd.contains(q, ignoreCase = true)
+            val matches = (level != null && p.kind == level) ||
+                    inCmd ||
+                    p.name.contains(q, ignoreCase = true) ||
+                    p.processName.contains(q, ignoreCase = true) ||
+                    p.pid.toString() == q
+            if (!matches) continue
+            // The command line is shown on rows the search matched through it.
+            filtered.add(if (inCmd && cmd != p.processName) p.copy(cmdline = cmd) else p)
         }
         return when (sort) {
             ProcSort.CPU -> filtered.sortedWith(compareByDescending<ProcInfo> { it.cpu }.thenByDescending { it.rssBytes })
@@ -347,6 +415,16 @@ class ProcessManagerViewModel(application: Application) : AndroidViewModel(appli
         const val POLL_MS = 2000L
         const val FIRST_GAP_MS = 700L
         const val PSS_FALLBACK_MS = 8000L
+        val LEVEL_WORDS = mapOf(
+            "shell" to ProcKind.SHELL,
+            "root" to ProcKind.SU,
+            "su" to ProcKind.SU,
+            "app" to ProcKind.APP,
+            "apps" to ProcKind.APP,
+            "system" to ProcKind.NATIVE,
+            "native" to ProcKind.NATIVE,
+            "kernel" to ProcKind.KERNEL,
+        )
         val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     }
 }

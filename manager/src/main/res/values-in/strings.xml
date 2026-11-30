@@ -333,7 +333,7 @@
 
     <!-- Process Manager -->
     <string name="process_manager">Manajer Proses</string>
-    <string name="pm_search">Cari proses</string>
+    <string name="pm_search">Nama, cmdline, atau level (shell, root)</string>
     <string name="pm_sort_cpu">CPU</string>
     <string name="pm_sort_memory">Memori</string>
     <string name="pm_sort_pid">PID</string>

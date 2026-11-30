@@ -122,6 +122,24 @@ for p in "${'$'}@"; do
 done
 """
 
+    /**
+     * Full command line of each pid in "$@", one `pid<TAB>cmdline` line each (arguments joined
+     * by a space). Same no-fork `read -d` trick as [NAMES_SCRIPT], `tr` when it is missing.
+     */
+    private val CMDLINES_SCRIPT = """
+exec 2>/dev/null
+t=${'$'}(echo 'a:b' | { IFS= read -r -d ':' x; echo "${'$'}x"; })
+for p in "${'$'}@"; do
+  a=
+  if [ "${'$'}t" = a ]; then
+    while IFS= read -r -d '' w; do a="${'$'}a ${'$'}w"; done < /proc/${'$'}p/cmdline
+  else
+    a=${'$'}(tr '\0' ' ' < /proc/${'$'}p/cmdline)
+  fi
+  printf '%s\t%s\n' "${'$'}p" "${'$'}a"
+done
+"""
+
     private val DETAIL_SCRIPT = """
 exec 2>/dev/null
 p=${'$'}1
@@ -284,6 +302,21 @@ echo '#STATM'; cat /proc/${'$'}p/statm
         val result = HashMap<Int, String>()
         for (chunk in pids.chunked(150)) {
             val text = run(NAMES_SCRIPT, *chunk.map { it.toString() }.toTypedArray()) ?: continue
+            for (line in text.lineSequence()) {
+                val tab = line.indexOf('\t')
+                if (tab <= 0) continue
+                val pid = line.substring(0, tab).toIntOrNull() ?: continue
+                result[pid] = line.substring(tab + 1).trim()
+            }
+        }
+        return result
+    }
+
+    /** pid -> full command line for [pids] (empty for kernel threads and vanished processes). */
+    fun cmdlines(pids: List<Int>): Map<Int, String> {
+        val result = HashMap<Int, String>()
+        for (chunk in pids.chunked(100)) {
+            val text = run(CMDLINES_SCRIPT, *chunk.map { it.toString() }.toTypedArray()) ?: continue
             for (line in text.lineSequence()) {
                 val tab = line.indexOf('\t')
                 if (tab <= 0) continue
